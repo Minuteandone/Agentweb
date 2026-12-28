@@ -12,11 +12,11 @@ on:
         type: string
       model_repo:
         description: Hugging Face GGUF repository
-        default: Qwen/Qwen2.5-0.5B-Instruct-GGUF
+        default: unsloth/Qwen3.5-0.8B-GGUF
         type: string
       model_file:
         description: GGUF filename
-        default: qwen2.5-0.5b-instruct-q4_k_m.gguf
+        default: Qwen3.5-0.8B-Q4_K_M.gguf
         type: string
 permissions:
   contents: read
