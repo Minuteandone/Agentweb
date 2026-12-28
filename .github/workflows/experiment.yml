@@ -1,0 +1,59 @@
+name: AgentWeb experiment
+on:
+  workflow_dispatch:
+    inputs:
+      agents:
+        description: Number of agents
+        default: '3'
+        type: string
+      rounds:
+        description: Rounds per agent
+        default: '10'
+        type: string
+      model_repo:
+        description: Hugging Face GGUF repository
+        default: Qwen/Qwen2.5-0.5B-Instruct-GGUF
+        type: string
+      model_file:
+        description: GGUF filename
+        default: qwen2.5-0.5b-instruct-q4_k_m.gguf
+        type: string
+permissions:
+  contents: read
+jobs:
+  experiment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test core
+        run: python -m unittest -v
+      - name: Install inference runtime
+        run: |
+          pip install huggingface_hub
+          pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+      - name: Download model
+        env:
+          MODEL_REPO: ${{ inputs.model_repo }}
+          MODEL_FILE: ${{ inputs.model_file }}
+        run: |
+          python -c 'import os; from huggingface_hub import hf_hub_download; print(hf_hub_download(repo_id=os.environ["MODEL_REPO"], filename=os.environ["MODEL_FILE"], local_dir="models"))'
+      - name: Run experiment
+        env:
+          AGENTS: ${{ inputs.agents }}
+          ROUNDS: ${{ inputs.rounds }}
+          MODEL_FILE: ${{ inputs.model_file }}
+        run: python harness.py --model "models/$MODEL_FILE" --agents "$AGENTS" --rounds "$ROUNDS"
+      - name: Preserve world
+        if: always()
+        run: |
+          if [ -d world ]; then tar -czf world.tar.gz world; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agentweb-world
+          path: world.tar.gz
+          if-no-files-found: warn
