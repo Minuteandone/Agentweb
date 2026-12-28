@@ -9,6 +9,7 @@ TOOLS = {
     "list_sites": [],
     "create_site": ["name"],
     "write_file": ["name", "filename", "content"],
+    "read_file": ["name", "filename"],
     "commit": ["name", "message"],
     "deploy": ["name"],
     "visit_site": ["name", "filename"],
@@ -20,7 +21,7 @@ Return exactly one JSON object with action and the required arguments.
 Tools: """ + json.dumps(TOOLS) + """
 Format example: {"action":"write_file","name":"YOUR-SITE","filename":"index.html","content":"<h1>Hello</h1>"} (replace YOUR-SITE with your actual site name).
 The name argument is the registered website name, NEVER a filename. The filename argument is a path inside that website. Invent your own unique name; do not copy registered names. Write files before committing. Commit messages should briefly describe the actual change.
-To publish: create_site, write_file (index.html), commit, deploy. Each is a separate action. Never commit a nonexistent site. If an action fails, correct the problem rather than repeating it. Prefer productive actions. Keep files small."""
+To publish: create_site, write_file (index.html), commit, deploy. Each is a separate action. Never commit a nonexistent site. If an action fails, correct the problem rather than repeating it. Prefer productive actions. Keep files small. Use read_file to inspect your own unpublished files. Prefer publishing a simple working page before adding elaborate styling."""
 
 def normalize(action):
     if not isinstance(action, dict):
@@ -49,13 +50,15 @@ def normalize(action):
         result["name"] = re.sub(r"[\s_]+", "-", result["name"].strip().lower().removesuffix(".agentweb"))
     return result
 
-SCHEMA = {"oneOf": [
+def schema_for(index, owned):
+    choices = {"write_file": owned, "read_file": owned, "commit": owned, "deploy": owned, "visit_site": [n for n, info in index.items() if info["published"]]}
+    return {"oneOf": [
     {"type": "object", "properties": {
         "action": {"const": name},
-        **{key: {"type": "string"} for key in keys}},
+        **{key: ({"type": "string", "enum": choices[name]} if key == "name" and name in choices else {"type": "string"}) for key in keys}},
      "required": ["action", *keys], "additionalProperties": False}
-    for name, keys in TOOLS.items()
-]}
+    for name, keys in TOOLS.items() if name not in choices or choices[name]
+    ]}
 
 def dispatch(web, identity, action):
     action = normalize(action)
@@ -76,8 +79,13 @@ def dispatch(web, identity, action):
     owned = [n for n, info in index.items() if info["owner"] == identity]
     if name == "create_site" and args[0] in index:
         raise ValueError("Domain already registered. Choose a different name or develop your existing sites: " + ", ".join(owned))
-    if name in ("write_file", "commit", "deploy") and args[0] not in owned:
+    if name in ("write_file", "read_file", "commit", "deploy") and args[0] not in owned:
         raise ValueError("Choose a website you own, not a filename or another agent’s site. Your sites: " + ", ".join(owned))
+    if name == "read_file":
+        path = web._path(args[0], args[1])
+        if not path.is_file():
+            raise ValueError("File does not exist. Check your repository file list.")
+        return path.read_text(encoding="utf-8")[:4000]
     if name == "commit" and not web._git(args[0], "status", "--porcelain"):
         raise ValueError("No changes to commit. Write or edit a file first.")
     if name == "deploy":
@@ -110,8 +118,11 @@ def run(model_path, root, agents, rounds, context, threads):
             raw = ""
             action = None
             try:
-                raw = model.create_chat_completion(messages=messages, max_tokens=700,
-                    temperature=0.85, response_format={"type":"json_object", "schema": SCHEMA})["choices"][0]["message"]["content"]
+                choice = model.create_chat_completion(messages=messages, max_tokens=1500,
+                    temperature=0.85, response_format={"type":"json_object", "schema": schema_for(index, owned)})["choices"][0]
+                raw = choice["message"]["content"] or ""
+                if choice.get("finish_reason") == "length":
+                    raise ValueError("Output token limit reached. Nothing saved. Try a smaller file or shorter action.")
                 action = normalize(json.loads(raw, strict=False))
                 if history and action == history[-1].get("action") and history[-1]["result"].startswith("Error:"):
                     raise ValueError("Repeated failed action. Change your arguments or choose another tool.")
@@ -135,8 +146,8 @@ if __name__ == "__main__":
     p.add_argument("--model", required=True)
     p.add_argument("--root", default="world")
     p.add_argument("--agents", type=int, default=3)
-    p.add_argument("--rounds", type=int, default=10)
-    p.add_argument("--context", type=int, default=4096)
+    p.add_argument("--rounds", type=int, default=20)
+    p.add_argument("--context", type=int, default=8192)
     p.add_argument("--threads", type=int, default=4)
     a = p.parse_args()
     run(a.model, a.root, a.agents, a.rounds, a.context, a.threads)
